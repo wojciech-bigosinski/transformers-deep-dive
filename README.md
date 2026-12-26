@@ -1,45 +1,29 @@
-# Transformer from Scratch: A Hands-On Guide
+# Transformers Deep Dive
 
-Learn how transformers work by building and training one yourself — small enough to run on a laptop in seconds, detailed enough to understand every matrix multiplication.
+Train a GPT-style language model from scratch in PyTorch, then trace a single prediction through its **18,240 parameters**. Two Jupyter notebooks take you from a 17-token vocabulary to the attention weights, hidden states and next-token probabilities of your own model. A CPU is enough.
 
-## Overview
+![Four attention maps for “the cat sat on the mat”. In the row for “sat”, head 0 gives the most weight to “sat” and head 2 to “cat”.](assets/attention-heads.png)
 
-This project contains two Jupyter notebooks that take you from zero to a working language model:
+**Read a row across all four heads.** In this training run, the third token, *sat*, attends most strongly to itself in head 0 and to *cat* in head 2. Darker cells mean higher attention weights. The causal mask keeps every future position at zero.
 
-| Notebook | What you'll do |
-|----------|----------------|
-| `transformer_training.ipynb` | Build and train a tiny GPT-style transformer |
-| `transformer_deep_dive.ipynb` | Explore the trained model layer by layer |
+## Run the notebooks
 
-The model is intentionally tiny (~7,000 parameters vs GPT-2's 124 million) so you can:
-- Train it in seconds on CPU
-- Inspect every weight matrix
-- Visualize attention patterns
-- Watch it learn to predict "the cat sat on the **mat**"
+| Step | Notebook | Google Colab |
+| --- | --- | --- |
+| 1. Train | [Build the model and save its weights](tiny-py/transformer_training.ipynb) | [Train in Colab](https://colab.research.google.com/github/wojciech-bigosinski/transformers-deep-dive/blob/main/tiny-py/transformer_training.ipynb) |
+| 2. Inspect | [Follow a prediction layer by layer](tiny-py/transformer_deep_dive.ipynb) | [Inspect in Colab](https://colab.research.google.com/github/wojciech-bigosinski/transformers-deep-dive/blob/main/tiny-py/transformer_deep_dive.ipynb) |
 
-## Quick Start
+**In Colab**, run all cells in the training notebook. Download `tiny_gpt.pt` from the Files panel before closing the session. Open the second notebook and upload your checkpoint to its working directory (normally `/content`) using the Files panel. Then run all cells. To explore the saved plots without training, open the second notebook on GitHub.
+
+**Locally**, the [project environment](pyproject.toml) requires Python 3.14 or newer. From a terminal with [uv](https://docs.astral.sh/uv/) installed, run the commands below.
 
 ```bash
-# Install uv if you haven't already
-curl -LsSf https://astral.sh/uv/install.sh | sh
-
-# Create a virtual environment and install dependencies
-uv venv
-source .venv/bin/activate  # or `.venv\Scripts\activate` on Windows
-uv pip install torch matplotlib numpy jupyter
-
-# Train the model (creates tiny_gpt.pt)
-jupyter notebook transformer_training.ipynb
-
-# Explore what it learned
-jupyter notebook transformer_deep_dive.ipynb
+git clone https://github.com/wojciech-bigosinski/transformers-deep-dive.git
+cd transformers-deep-dive
+uv run --python 3.14 --locked --with jupyterlab jupyter lab tiny-py
 ```
 
-Or run directly without activating:
-
-```bash
-uv run --with torch --with matplotlib --with numpy --with jupyter jupyter notebook
-```
+Open `transformer_training.ipynb` first and run all cells. It saves `tiny_gpt.pt` in the kernel’s working directory. Run `transformer_deep_dive.ipynb` from the same directory so it can load the checkpoint. Both notebooks live in `tiny-py/`.
 
 ## What You'll Learn
 
@@ -70,7 +54,7 @@ uv run --with torch --with matplotlib --with numpy --with jupyter jupyter notebo
 
 Using the trained model, you'll trace through:
 
-1. **Embeddings** — See how the model learned that "cat" and "dog" are similar
+1. **Embeddings** — Compare the learned vectors for "cat" and "dog"
 2. **Positional Encoding** — Why "the cat sat" ≠ "sat cat the"
 3. **Q/K/V Projections** — The three roles each token plays in attention
 4. **Scaled Dot-Product Attention** — Why we divide by √d_k
@@ -80,83 +64,42 @@ Using the trained model, you'll trace through:
 8. **Feed-Forward Network** — Expand → GELU → Compress
 9. **LM Head** — Template matching to predict the next word
 
-Every section includes visualizations of the actual learned weights.
+## Model architecture
 
-## Model Architecture
+| Component | Configuration | Parameters |
+| --- | --- | ---: |
+| Token and positional embeddings | 17 tokens, 8 positions, 32 dimensions | 800 |
+| Two transformer blocks | 4 attention heads per block, 32 → 64 → 32 feed-forward network, two layer norms per block | 16,832 |
+| Final layer normalization | 32 scales and 32 biases | 64 |
+| Output projection | 32 → 17, independent of the token embeddings | 544 |
+| **Total** | | **18,240** |
 
-```
-Input: "the cat sat"
-        ↓
-┌─────────────────────────────────────┐
-│  Token Embedding    (vocab → 32d)   │
-│  + Position Embed   (pos → 32d)     │
-└─────────────────────────────────────┘
-        ↓
-┌─────────────────────────────────────┐
-│  Transformer Block ×2               │
-│  ├─ LayerNorm                       │
-│  ├─ Multi-Head Attention (4 heads)  │
-│  ├─ + Residual                      │
-│  ├─ LayerNorm                       │
-│  ├─ FFN (32 → 64 → 32)              │
-│  └─ + Residual                      │
-└─────────────────────────────────────┘
-        ↓
-┌─────────────────────────────────────┐
-│  LayerNorm → LM Head (32d → vocab)  │
-└─────────────────────────────────────┘
-        ↓
-Output: "on" (72%), "the" (15%), ...
+## What the model learns
+
+The corpus contains 24 short sentences, including these two.
+
+```text
+the cat sat on the mat .
+the dog ran in the park .
 ```
 
-**Configuration:**
-- `d_model`: 32 (embedding dimension)
-- `n_heads`: 4 (attention heads)
-- `n_layers`: 2 (transformer blocks)
-- `d_ff`: 64 (feed-forward hidden dimension)
-- `vocab_size`: ~15 words
-- `context_length`: 8 tokens
+The notebook splits the text on whitespace. Each eight-token window predicts the token that follows it, giving 156 training examples from 164 tokens. The first example crosses a sentence boundary.
+
+| Input | Target |
+| --- | --- |
+| `the cat sat on the mat . the` | `dog` |
+
+The accuracy plot measures how well the model fits the training windows. A short prompt such as `the cat` can still produce surprising continuations, even at 100% training accuracy. Try changing the prompt or the sampling temperature, then inspect the final logits in the second notebook.
 
 ## Key Insights
 
-Things that often confuse people, clarified:
-
 | Question | Answer |
 |----------|--------|
-| Why scale by √d_k? | Without it, dot products grow large → softmax becomes one-hot → gradients vanish |
-| Can V values be negative? | Yes! V vectors are learned representations, not probabilities. Only attention *weights* are probabilities. |
-| Why causal mask during generation? | Technically redundant (future tokens don't exist), but we apply it for consistency with training. |
-| What do residuals do? | Let the model learn "what to add" rather than "what output should be" — much easier! |
-| How does LM head work? | Template matching: each vocab word has a learned template, we pick the best match via dot product. |
-
-## Training Corpus
-
-The model learns from simple sentences with clear patterns:
-
-```
-the cat sat on the mat .
-the dog ran in the park .
-a big cat sat on a small mat .
-...
-```
-
-After training, it learns:
-- "the" → often followed by "cat", "dog", "big", "small"
-- "sat" → often followed by "on" or "."
-- "ran" → often followed by "in" or "."
-
-## Sample Output
-
-Before training (random):
-```
-'the cat' → the cat small mats a parks big sat . cats
-```
-
-After training:
-```
-'the cat' → the cat sat on the mat .
-'a big' → a big dog ran in the park .
-```
+| Why scale by √d_k? | Scaling keeps the dot products from growing with the head dimension and pushing softmax into saturation. |
+| Can V values be negative? | Yes. The value vectors contain signed features. The attention weights determine how to mix those features. |
+| Why causal mask during generation? | Each position in a multi-token prompt should see only its own prefix, just as it did during training. |
+| What do residuals do? | They carry the existing representation forward and let each sublayer add a correction. |
+| How does the LM head work? | A dot product with each vocabulary vector produces logits. Softmax converts them to probabilities. |
 
 ## Extending This Project
 
@@ -166,17 +109,8 @@ Ideas for going further:
 2. **Better tokenizer** — Implement BPE (Byte Pair Encoding)
 3. **Larger model** — Scale up dimensions and layers
 4. **Validation set** — Track overfitting properly
-5. **Beam search** — Better decoding than greedy sampling
-6. **Visualization** — Add interactive attention explorer
-
-## Requirements
-
-- Python 3.8+
-- [uv](https://github.com/astral-sh/uv) (recommended) or pip
-- PyTorch 2.0+
-- NumPy
-- Matplotlib
-- Jupyter
+5. **Beam search** — Compare beam search with greedy decoding
+6. **Visualization** — Add an interactive attention explorer
 
 ## References
 
@@ -187,4 +121,4 @@ Ideas for going further:
 
 ## License
 
-MIT — use it however you like!
+[Creative Commons Attribution 4.0 International (CC BY 4.0)](LICENCE.md)

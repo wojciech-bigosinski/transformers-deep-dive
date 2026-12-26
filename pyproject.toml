@@ -1,7 +1,7 @@
 [project]
 name = "transformers-deep-dive"
 version = "0.1.0"
-description = "Add your description here"
+description = "Train a small GPT-style transformer in PyTorch and explore its learned attention patterns."
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
